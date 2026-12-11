@@ -98,6 +98,7 @@ The log ends with the GPU-hours the job used.
 **3. Test.** In a GPU session (`srun` as in step 1), from the repo folder:
 
 ```bash
+export HF_HOME=${HF_HOME:-$PWD/.cache/huggingface}
 IMG=$PWD/finetuning.sif   # or the path to your image
 apptainer exec --nv --bind /nobackup $IMG python src/predict.py          # original model
 apptainer exec --nv --bind /nobackup $IMG python src/predict.py \
