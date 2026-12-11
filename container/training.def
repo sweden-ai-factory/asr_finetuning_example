@@ -1,0 +1,21 @@
+Bootstrap: docker
+From: python:3.13-slim
+
+%labels
+        Packages Fine-tuning stack for the welcome packages, versions tested on Arrhenius
+
+%post
+        set -eux
+        apt-get update
+        apt-get install -y --no-install-recommends gcc libc6-dev git
+        rm -rf /var/lib/apt/lists/*
+        pip install --no-cache-dir torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
+        pip check > /tmp/check_before.txt || true
+        pip install --no-cache-dir transformers==5.27.0 peft==0.22.0 accelerate==1.16.0 datasets==5.2.0 \
+            tokenizers==0.23.3 numpy==2.5.4 pillow==13.0.0 soundfile==0.14.0 jiwer==4.0.0 mlflow==3.18.1
+        pip check > /tmp/check_after.txt || true
+        diff /tmp/check_before.txt /tmp/check_after.txt
+
+%test
+        python -c "import torch, transformers, peft, accelerate, datasets, jiwer, soundfile, PIL, mlflow; print('torch', torch.__version__, '| cuda', torch.version.cuda, '| transformers', transformers.__version__, '| mlflow', mlflow.__version__)"
+        gcc --version | head -1
