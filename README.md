@@ -16,12 +16,13 @@ adapted to Arrhenius (see [Differences from the blog](#differences-from-the-blog
 ## Files
 
 ```
-run_arrhenius.slurm    the job: environment check, download, training on 4 GPUs
-tools/check_env.py     prints versions, cores and GPUs at the top of every log
-tools/prefetch.py      downloads the model and FLEURS Swedish 
-src/train.py           training, with validation loss and WER after every epoch
-src/predict.py         transcribes the test set with any model and reports the WER
-requirements.txt       the package versions this was tested with
+run_arrhenius.slurm      the job: environment check, download, training on 4 GPUs
+tools/check_env.py       prints versions, cores and GPUs at the top of every log
+tools/prefetch.py        downloads the model and FLEURS Swedish (only the first time)
+src/train.py             training, with validation loss and WER after every epoch
+src/predict.py           transcribes the test set with any model and reports the WER
+container/training.def   recipe of the container image with all the packages
+requirements.txt         the package versions, if you use a venv instead of the container
 ```
 
 ## How the data reaches the model
@@ -44,9 +45,27 @@ on each GPU, 1 core drives the training and 3 run workers.
 
 ## Running it
 
-**1. Create the environment, on a GPU node.** The GPU nodes are ARM and the login
-node is x86, so a venv made on the login node does not run on the GPU nodes.
 Clone the repo on project storage (`/nobackup/proj/...`), not in `/home`.
+
+**1. Get the container image.** All the packages (PyTorch, transformers, MLflow, ...)
+are in one Apptainer image, built from `container/training.def`. In project
+naiss2026-3-657 it is already at
+`/nobackup/proj/disk/naiss2026-3-657/shared/finetuning_training.sif`, the default in
+`run_arrhenius.slurm`. Otherwise, build it once. The GPU nodes are ARM, so the image
+is built on a GPU node; from the repo folder:
+
+```bash
+export APPTAINER_CACHEDIR=$PWD/.cache/apptainer
+sbatch -A <your project>-gpu -p gpu --gpus=1 -c 16 --mem=128G -t 01:00:00 \
+       -o build_%j.out --wrap "apptainer build --fakeroot training.sif container/training.def"
+```
+
+It takes a few minutes; `build_<jobid>.out` ends with `Build complete`. Then pass
+the image when you submit: `IMG=$PWD/training.sif sbatch run_arrhenius.slurm`.
+Images are not allowed in `/home`.
+
+**Or use a venv instead.** Create it on a GPU node: the GPU nodes are ARM and the
+login node is x86, so a venv made on the login node does not run there.
 
 ```bash
 srun -A <your project>-gpu -p gpu --gpus=1 -c 8 --mem=32G -t 00:20:00 --pty bash -l
@@ -56,6 +75,9 @@ pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
 exit
 ```
+
+Submit with
+`VENV=.venv-arrhenius sbatch run_arrhenius.slurm`.
 
 
 **2. Train.** Set your account in `#SBATCH -A`, then from the repo folder on the
@@ -72,14 +94,19 @@ internet). Options after the script name are passed to `train.py`, e.g.
 `sbatch run_arrhenius.slurm --epochs 10`. The model is saved to
 `outputs/whisper-small.en_fleurs_sv_arrhenius` after every epoch.
 
-**3. Test.** In a GPU session (`srun` as in step 1, then `module load` and `source`):
+The log ends with the GPU-hours the job used.
+
+**3. Test.** In a GPU session (`srun` as in step 1), from the repo folder:
 
 ```bash
-python src/predict.py                                                   # original model
-python src/predict.py --model_dir outputs/whisper-small.en_fleurs_sv_arrhenius \
-                      --out_file outputs/test_predictions.jsonl         # fine-tuned model
+IMG=/nobackup/proj/disk/naiss2026-3-657/shared/finetuning_training.sif   # or your own image
+apptainer exec --nv --bind /nobackup $IMG python src/predict.py          # original model
+apptainer exec --nv --bind /nobackup $IMG python src/predict.py \
+    --model_dir outputs/whisper-small.en_fleurs_sv_arrhenius \
+    --out_file outputs/test_predictions.jsonl                            # fine-tuned model
 ```
 
+With a venv, `module load` and `source` it, then run `python src/predict.py ...` directly.
 `--out_file` saves every reference/prediction pair, one JSON line per clip.
 
 ## Results
@@ -102,6 +129,45 @@ understand Swedish and invents English sentences, sometimes until it hits the
 misspellings ("stenner" for "stenar") and compound words split in two
 ("göver nörs taben"), which costs 2-3 word errors each. FLEURS has 2,385 training
 clips (about 1,000 different sentences), so the WER levels off after a few epochs.
+
+## Tracking runs with MLflow (optional)
+
+`train.py` can record each run with [MLflow](https://mlflow.org): the settings, the
+training loss, learning rate and speed every 10 steps, the validation loss and WER
+after every epoch, and at the end the training time, GPU-hours, peak GPU memory and
+`history.json`. The runs are saved in `mlflow.db` in the repo folder; no server is
+needed. WER is stored as a fraction (0.67 = 67 %). MLflow is in the container image;
+with a venv, install it first (`pip install mlflow==3.18.1`, on a GPU node).
+
+**Follow a run live.** Submit with `--mlflow`:
+
+```bash
+sbatch run_arrhenius.slurm --mlflow
+```
+
+The job then also starts the MLflow viewer on its node, and the log prints the
+command to connect to it:
+
+```bash
+grep -A2 "MLflow viewer" logs/whisper_fleurs_sv_arrhenius_<jobid>.out
+```
+
+Run the printed `ssh` command in a terminal on your computer, then open the printed address in your browser. The viewer stops when the job ends.
+
+**Compare runs after training.** Copy `mlflow.db` (and `mlruns/`, which holds
+`history.json`) to your computer and open them there, with the same MLflow version:
+
+```bash
+pip install mlflow==3.18.1
+mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
+```
+
+and open `http://localhost:5000`. This costs no GPU hours. You can also start the
+viewer in a GPU session on Arrhenius and connect the same way, but the GPU sits idle
+while you look at the charts.
+
+The viewer has no login: while it runs on Arrhenius, other users of the cluster could
+open it if they know the node and port. Stop it when you are done.
 
 ## Changing the setup
 
@@ -130,13 +196,16 @@ keep up with the GPUs for this example.
 
 | Symptom | Fix |
 |---|---|
-| `Exec format error`, or `No module named torch` | Create the venv on a GPU node, not the login node. In every session, run `module load` before `source .venv-arrhenius/bin/activate` |
+| `could not open image` | You cannot read the default image (it is only readable in project naiss2026-3-657). Build your own (step 1) and submit with `IMG=...` |
+| `Exec format error`, or `No module named torch` (venv) | Create the venv on a GPU node, not the login node. In every session, run `module load` before `source .venv-arrhenius/bin/activate` |
 | Job killed; `sacct -j <jobid> -o JobID,State,MaxRSS` shows `OUT_OF_MEMORY` | Raise `--mem`. Without it Arrhenius gives about 1.5 GB per core, and each extra worker needs about 1.5 GB more |
 | Job hangs at the first batch, with no error | Keep `OMP_NUM_THREADS=1` (set in the Slurm script and at the top of the Python scripts). Forked DataLoader workers can hang otherwise, especially if you add your own CPU processing such as augmentation |
 | `waiting for data` stays high in the log | Give the workers more cores: raise `--num_workers`, together with `--cpus-per-task` and `--mem` |
 | No log file appears | Create `logs/` (`mkdir -p logs`) and submit from the repo folder |
 | The log stays empty for a long time | Output is buffered; the script sets `PYTHONUNBUFFERED=1`. When running by hand, use `python -u` |
 | `CUDA out of memory` with a bigger model | Lower `--per_device_batch_size`, or add `--gradient_checkpointing` |
+| `bind [127.0.0.1]:<port>: Permission denied` when running the `ssh` command | That port is already in use on your computer (VS Code, for example, forwards ports by itself when an address appears in its terminal). Change the first number in `-L localhost:<port>:...` to another one and open `http://localhost:<that number>` |
+| `channel ...: open failed: connect failed: Connection refused` in the `ssh` window | The viewer is not running anymore: the job has ended. See "Compare runs after training" |
 
 ## Differences from the blog
 
@@ -152,9 +221,14 @@ keep up with the GPUs for this example.
 
 ## Tested with
 
-Arrhenius GPU node (4 x GH200), 2026-12-07: Python 3.13.5
-(`GPU/Python/3.13.5-bare-gcc-2025b-eb`), torch 2.11.0+cu128, transformers 5.25.0,
-accelerate 1.16.0, datasets 5.2.0, soundfile 0.14.0, jiwer 4.0.0, numpy 2.5.5.
+Arrhenius GPU node (4 x GH200).
+
+- Container image (2026-12-11): Python 3.13, torch 2.11.0+cu128, transformers 5.27.0,
+  accelerate 1.16.0, datasets 5.2.0, soundfile 0.14.0, jiwer 4.0.0, numpy 2.5.4,
+  mlflow 3.18.1 (exact versions in `container/training.def`).
+- Venv (2026-12-07): Python 3.13.5 (`GPU/Python/3.13.5-bare-gcc-2025b-eb`),
+  torch 2.11.0+cu128, transformers 5.25.0, accelerate 1.16.0, datasets 5.2.0,
+  soundfile 0.14.0, jiwer 4.0.0, numpy 2.5.5; mlflow 3.18.1.
 
 ## Licences
 

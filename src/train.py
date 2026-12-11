@@ -169,6 +169,7 @@ def evaluate(model, loader, refs, processor, accelerator, max_new_tokens):
 
 
 def main():
+    t_script = time.time()
     p = argparse.ArgumentParser()
     p.add_argument("--model_name", type=str, default="openai/whisper-small.en")
     p.add_argument("--language", type=str, default="swedish", help="only used for multilingual models")
@@ -191,6 +192,9 @@ def main():
     p.add_argument("--log_every", type=int, default=10)
     p.add_argument("--max_train_samples", type=int, default=None)
     p.add_argument("--max_eval_samples", type=int, default=None)
+    p.add_argument("--mlflow", action="store_true",
+                   help="record parameters and metrics with MLflow (needs: pip install mlflow)")
+    p.add_argument("--mlflow_experiment", type=str, default="asr_finetuning")
     args = p.parse_args()
 
     os.makedirs(args.output_dir, exist_ok=True)
@@ -212,6 +216,19 @@ def main():
         print(f"Processes (GPUs): {accelerator.num_processes} | device: {accelerator.device}")
         print(f"Args: {vars(args)}")
 
+    # MLflow: only the main process records. Without MLFLOW_TRACKING_URI set, runs go to a
+    # SQLite file mlflow.db in the folder the job was started from (no server needed).
+    mlf = None
+    if args.mlflow and is_main:
+        import mlflow
+
+        mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
+        mlflow.set_experiment(args.mlflow_experiment)
+        mlflow.start_run(run_name=os.path.basename(args.output_dir.rstrip("/")))
+        mlflow.log_params({**vars(args), "num_gpus": accelerator.num_processes})
+        print(f"MLflow: runs stored in {mlflow.get_tracking_uri()} (experiment '{args.mlflow_experiment}')")
+        mlf = mlflow
+        
     # ---------------- model ----------------
     processor = WhisperProcessor.from_pretrained(args.model_name)
     # fp32 weights; with --bf16 the forward/backward run in bf16 autocast
@@ -284,7 +301,7 @@ def main():
 
     history = []
 
-    def run_eval(tag):
+    def run_eval(tag, eval_step):
         t0 = time.time()
         res, examples = evaluate(model, val_loader, val_refs, processor, accelerator, args.max_new_tokens)
         if is_main:
@@ -296,9 +313,11 @@ def main():
             for ref, pred in examples:
                 print(f"    truth: {ref}\n    model: {pred}")
             history.append({"stage": tag, **res})
+            if mlf:
+                mlf.log_metrics({"val_loss": res["val_loss"], "val_wer": res["wer"]}, step=eval_step)
 
     # ---------------- train ----------------
-    run_eval("before training")
+    run_eval("before training", 0)
     t_start = time.time()
     for epoch in range(args.epochs):
         model.train()
@@ -316,16 +335,22 @@ def main():
                 optimizer.zero_grad()
             if is_main and step % args.log_every == 0:
                 seen = (step + 1) * args.per_device_batch_size * accelerator.num_processes
+                speed = seen / (time.time() - t_epoch)
                 print(
                     f"Epoch {epoch} Step {step}/{len(train_loader)} | loss {loss.item():.4f} "
                     f"| lr {scheduler.get_last_lr()[0]:.2e} "
-                    f"| {seen / (time.time() - t_epoch):.1f} samples/s "
+                    f"| {speed:.1f} samples/s "
                     f"| waiting for data {100 * t_data / (time.time() - t_epoch):.0f}%"
                 )
+                if mlf:
+                    mlf.log_metrics(
+                        {"train_loss": loss.item(), "lr": scheduler.get_last_lr()[0], "samples_per_s": speed},
+                        step=epoch * len(train_loader) + step,
+                    )
             t_last = time.time()
         if is_main:
             print(f"Epoch {epoch} training took {time.time() - t_epoch:.0f}s")
-        run_eval(f"epoch {epoch}")
+        run_eval(f"epoch {epoch}", epoch + 1)
 
         # Save after every epoch: if the job hits the time limit you keep the last one.
         accelerator.wait_for_everyone()
@@ -338,10 +363,19 @@ def main():
                 json.dump(history, f, indent=2)
 
     if is_main:
-        print(f"Total training time: {(time.time() - t_start) / 60:.1f} min")
-        if torch.cuda.is_available():
-            print(f"Peak GPU memory (GPU 0): {torch.cuda.max_memory_allocated() / 1e9:.1f} GB")
+        train_min = (time.time() - t_start) / 60
+        total_h = (time.time() - t_script) / 3600
+        gpu_hours = total_h * accelerator.num_processes
+        peak_gb = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
+        print(f"Total training time: {train_min:.1f} min")
+        print(f"Peak GPU memory (GPU 0): {peak_gb:.1f} GB")
+        # what this run cost, e.g. to estimate the hours for an allocation
+        print(f"GPU-hours used: {gpu_hours:.2f} ({accelerator.num_processes} GPU(s) x {total_h * 60:.1f} min)")
         print("Training finished. Model saved to:", args.output_dir)
+        if mlf:
+            mlf.log_metrics({"train_minutes": train_min, "gpu_hours": gpu_hours, "peak_gpu_mem_gb": peak_gb})
+            mlf.log_artifact(os.path.join(args.output_dir, "history.json"))
+            mlf.end_run()
 
     # clean shutdown of the multi-GPU communication (avoids an NCCL warning at exit)
     accelerator.wait_for_everyone()

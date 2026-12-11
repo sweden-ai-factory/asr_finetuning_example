@@ -1,4 +1,4 @@
-# Tested on Arrhenius (GH200, aarch64), Python 3.13.5, 2026-12-03
+# Tested on Arrhenius (GH200, aarch64), Python 3.13.5, 2026-12-07
 # torch is installed separately from the CUDA index, see README:
 #   pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 transformers==5.25.0
@@ -7,3 +7,5 @@ datasets==5.2.0
 soundfile==0.14.0
 jiwer==4.0.0
 numpy==2.5.5
+# optional, only needed for --mlflow
+# mlflow==3.18.1

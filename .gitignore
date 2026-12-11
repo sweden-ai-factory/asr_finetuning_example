@@ -5,3 +5,7 @@ logs/
 .cache/
 __pycache__/
 *.log
+mlflow.db
+mlruns/
+*.sif
+build_*.out
