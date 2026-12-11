@@ -235,3 +235,4 @@ Arrhenius GPU node (4 x GH200).
 - Model: openai/whisper-small.en, MIT.
 - Dataset: FLEURS, CC BY 4.0. Conneau et al., "FLEURS: Few-shot Learning
   Evaluation of Universal Representations of Speech", IEEE SLT 2022.
+- Code: MIT, see `LICENSE`.
