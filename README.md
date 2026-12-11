@@ -21,7 +21,7 @@ tools/check_env.py       prints versions, cores and GPUs at the top of every log
 tools/prefetch.py        downloads the model and FLEURS Swedish (only the first time)
 src/train.py             training, with validation loss and WER after every epoch
 src/predict.py           transcribes the test set with any model and reports the WER
-container/training.def   recipe of the container image with all the packages
+container/finetuning.def recipe of the container image with all the packages
 requirements.txt         the package versions, if you use a venv instead of the container
 ```
 
@@ -47,21 +47,20 @@ on each GPU, 1 core drives the training and 3 run workers.
 
 Clone the repo on project storage (`/nobackup/proj/...`), not in `/home`.
 
-**1. Get the container image.** All the packages (PyTorch, transformers, MLflow, ...)
-are in one Apptainer image, built from `container/training.def`. In project
-naiss2026-3-657 it is already at
-`/nobackup/proj/disk/naiss2026-3-657/shared/finetuning_training.sif`, the default in
-`run_arrhenius.slurm`. Otherwise, build it once. The GPU nodes are ARM, so the image
-is built on a GPU node; from the repo folder:
+**1. Build the container image.** All the packages (PyTorch, transformers, MLflow, ...)
+are in one Apptainer image, built from `container/finetuning.def`. A ready-made copy
+of the image on Arrhenius is planned; until then, build it as below. The GPU nodes
+are ARM, so build it once on a GPU node; from the repo folder:
 
 ```bash
 export APPTAINER_CACHEDIR=$PWD/.cache/apptainer
 sbatch -A <your project>-gpu -p gpu --gpus=1 -c 16 --mem=128G -t 01:00:00 \
-       -o build_%j.out --wrap "apptainer build --fakeroot training.sif container/training.def"
+       -o build_%j.out --wrap "apptainer build --fakeroot finetuning.sif container/finetuning.def"
 ```
 
-It takes a few minutes; `build_<jobid>.out` ends with `Build complete`. Then pass
-the image when you submit: `IMG=$PWD/training.sif sbatch run_arrhenius.slurm`.
+It takes a few minutes; `build_<jobid>.out` ends with `Build complete`.
+`run_arrhenius.slurm` uses `finetuning.sif` in the repo folder; for an image
+elsewhere, submit with `IMG=/path/to/image.sif sbatch run_arrhenius.slurm`.
 Images are not allowed in `/home`.
 
 **Or use a venv instead.** Create it on a GPU node: the GPU nodes are ARM and the
@@ -99,7 +98,7 @@ The log ends with the GPU-hours the job used.
 **3. Test.** In a GPU session (`srun` as in step 1), from the repo folder:
 
 ```bash
-IMG=/nobackup/proj/disk/naiss2026-3-657/shared/finetuning_training.sif   # or your own image
+IMG=$PWD/finetuning.sif   # or the path to your image
 apptainer exec --nv --bind /nobackup $IMG python src/predict.py          # original model
 apptainer exec --nv --bind /nobackup $IMG python src/predict.py \
     --model_dir outputs/whisper-small.en_fleurs_sv_arrhenius \
@@ -225,7 +224,7 @@ Arrhenius GPU node (4 x GH200).
 
 - Container image (2026-12-11): Python 3.13, torch 2.11.0+cu128, transformers 5.27.0,
   accelerate 1.16.0, datasets 5.2.0, soundfile 0.14.0, jiwer 4.0.0, numpy 2.5.4,
-  mlflow 3.18.1 (exact versions in `container/training.def`).
+  mlflow 3.18.1 (exact versions in `container/finetuning.def`).
 - Venv (2026-12-07): Python 3.13.5 (`GPU/Python/3.13.5-bare-gcc-2025b-eb`),
   torch 2.11.0+cu128, transformers 5.25.0, accelerate 1.16.0, datasets 5.2.0,
   soundfile 0.14.0, jiwer 4.0.0, numpy 2.5.5; mlflow 3.18.1.

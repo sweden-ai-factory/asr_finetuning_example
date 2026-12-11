@@ -28,7 +28,7 @@ if [[ -n "${VENV}" ]]; then
     RUN=""
 else
     # /nobackup (project storage) is not visible inside the container unless it is bound.
-    IMG=${IMG:-/nobackup/proj/disk/naiss2026-3-657/shared/finetuning_training.sif}
+    IMG=${IMG:-$PWD/finetuning.sif}
     BINDS=/nobackup
     [[ -n "${SCRATCH}" ]] && BINDS="${BINDS},${SCRATCH}"
     RUN="apptainer exec --nv --bind ${BINDS} ${IMG}"
