@@ -196,7 +196,7 @@ keep up with the GPUs for this example.
 
 | Symptom | Fix |
 |---|---|
-| `could not open image` | You cannot read the default image (it is only readable in project naiss2026-3-657). Build your own (step 1) and submit with `IMG=...` |
+| `could not open image` | `finetuning.sif` is not in the repo folder yet: build it first (step 1), or submit with `IMG=/path/to/image.sif` or `VENV=.venv-arrhenius` |
 | `Exec format error`, or `No module named torch` (venv) | Create the venv on a GPU node, not the login node. In every session, run `module load` before `source .venv-arrhenius/bin/activate` |
 | Job killed; `sacct -j <jobid> -o JobID,State,MaxRSS` shows `OUT_OF_MEMORY` | Raise `--mem`. Without it Arrhenius gives about 1.5 GB per core, and each extra worker needs about 1.5 GB more |
 | Job hangs at the first batch, with no error | Keep `OMP_NUM_THREADS=1` (set in the Slurm script and at the top of the Python scripts). Forked DataLoader workers can hang otherwise, especially if you add your own CPU processing such as augmentation |

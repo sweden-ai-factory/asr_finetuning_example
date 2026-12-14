@@ -1,6 +1,6 @@
 #!/bin/bash -l
 #SBATCH -J whisper_fleurs_sv_arrhenius
-#SBATCH -A naiss2026-3-657-gpu
+#SBATCH -A <insert_allocation>   # the GPU allocation, e.g. naissXXXX-X-XXX-gpu
 #SBATCH -p gpu
 #SBATCH -N 1
 #SBATCH -n 1                     # ONE task, accelerate starts one process per GPU itself
