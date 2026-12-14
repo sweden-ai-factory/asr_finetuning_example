@@ -9,3 +9,5 @@ jiwer==4.0.0
 numpy==2.5.5
 # optional, only needed for --mlflow
 # mlflow==3.18.1
+# optional, only needed for tools/jupyter.slurm:
+# jupyterlab==4.6.7

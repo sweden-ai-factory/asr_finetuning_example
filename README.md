@@ -19,6 +19,7 @@ adapted to Arrhenius (see [Differences from the blog](#differences-from-the-blog
 run_arrhenius.slurm      the job: environment check, download, training on 4 GPUs
 tools/check_env.py       prints versions, cores and GPUs at the top of every log
 tools/prefetch.py        downloads the model and FLEURS Swedish (only the first time)
+tools/jupyter.slurm      starts JupyterLab on a GPU node (optional)
 src/train.py             training, with validation loss and WER after every epoch
 src/predict.py           transcribes the test set with any model and reports the WER
 container/finetuning.def recipe of the container image with all the packages
@@ -169,6 +170,20 @@ while you look at the charts.
 The viewer has no login: while it runs on Arrhenius, other users of the cluster could
 open it if they know the node and port. Stop it when you are done.
 
+## JupyterLab on a GPU node (optional)
+
+To work in notebooks with the same packages and a GPU, start JupyterLab as a job, from the repo folder:
+
+```bash
+sbatch tools/jupyter.slurm
+grep -A3 "JupyterLab:" logs/jupyter_<jobid>.out
+```
+
+Run the printed `ssh` command on your computer, then open the printed address; it contains the login token. The session runs for at most 1 hour (`#SBATCH -t`) and uses GPU hours the whole time, so stop it when you are done: `scancel <jobid>`.
+The token is written to the job log, which other members of your project can read.
+
+JupyterLab is in the container image; with a venv, install it first (`pip install jupyterlab==4.6.7`, on a GPU node) and submit with `VENV=.venv-arrhenius sbatch tools/jupyter.slurm`. 
+
 ## Changing the setup
 
 **Another Whisper model.** Change `MODEL=` in `run_arrhenius.slurm`, and pass the
@@ -225,7 +240,7 @@ Arrhenius GPU node (4 x GH200).
 
 - Container image (2026-12-11): Python 3.13, torch 2.11.0+cu128, transformers 5.27.0,
   accelerate 1.16.0, datasets 5.2.0, soundfile 0.14.0, jiwer 4.0.0, numpy 2.5.4,
-  mlflow 3.18.1 (exact versions in `container/finetuning.def`).
+  mlflow 3.18.1, jupyterlab 4.6.7 (exact versions in `container/finetuning.def`).
 - Venv (2026-12-07): Python 3.13.5 (`GPU/Python/3.13.5-bare-gcc-2025b-eb`),
   torch 2.11.0+cu128, transformers 5.25.0, accelerate 1.16.0, datasets 5.2.0,
   soundfile 0.14.0, jiwer 4.0.0, numpy 2.5.5; mlflow 3.18.1.
